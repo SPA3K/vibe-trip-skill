@@ -165,6 +165,51 @@ no_agent cron → script=vibe_trip_entry.py → vibe_trip_monitor.py
 - **部署四步**：① 改本地 config（日期/预算/目标）→ `--verbose` 实测两轮 ② 每类过滤人工核对 ③ 换 cron 脚本名/周期 `deliver=origin` ④ 需登录态的站点扫码一次存 profile（skill `qr-login-state`）。
 - **浏览器实体**：`PLAYWRIGHT_BROWSERS_PATH` 指向大盘（勿放系统盘），launch 自检通过才算部署完成。
 
+### 11.4 简报排版：no_agent 播报的五则格式纪律
+
+盯价 cron 的 stdout 就是推给用户的简报，**格式即产品**。五条纪律（实测纠偏沉淀，所有监控播报通用）：
+
+1. **头部告警不重复正文**：价格表里已有的涨跌、无房名单里已有的状态，不再置顶写一遍 → 转 verbose notes；只留正文没覆盖的事件：大字警报 / 新低 / 开售 / 解析报错。
+2. **列表只出严格达标项**：宁可显示「（本轮无符合条件项）」，也不放带 ⚠/✗ 的未达标者——不合格的项不要放出来。
+3. **航班块三不**：不报「当日最低」（可能是凌晨红眼）、不报已订的腿（直接删出监控）、不只报目标班——报「目标时刻附近 + 满足到达硬约束」的班次列表，逐班标**行李额**与**出发机场**（同城双机场价差可达一半，跨机场比价必须标出来）。
+4. **告警被抑制时正文数据必须同步**：无房就把正文价格清成「—」，否则抑制告警后正文显示陈旧价。
+5. **改动必须端到端完整复跑实测**：no_agent 监控单轮 15–25 分钟，验收不接受「应该能跑」；监控项增删时 cron 任务名同步改。
+
+**版式骨架**（自上而下：事件置顶、正文分区、每区一行硬条件）：
+
+```
+【盯价 MM-DD HH:MM】
+[事件告警：大字警报 / 新低 / 开售 / 解析报错 —— 无事件整段省略]
+📍 <区域> 底价Top2（日期段 · 硬条件一行写清）
+    1. …    2. …（或「（本轮无符合条件项）」）
+    已订 <酒店> ¥X（条件）｜ 同店现最低 ¥Y
+🪨 <重点比价对象>（双源对照 + 用户参考价）
+🏖 <候选区> 底价Top2 + 候选开售监控行（跌破参考线才报警）
+✈️ <航段>（硬约束写进标题，如「中午前抵达」；原目标不符时在标题注明排除）
+    1. <航司> HH:MM→HH:MM ¥xxx·<行李额> ←最接近目标
+📈 票价趋势预估（纯统计 · 线性外推 · 非模型）
+    目标班 ¥xxx · N日±x% → 7天≈¥xxx（N点 · 窗口）· 上行/下行/横盘
+```
+
+**趋势预估配方（不基于模型）**：每次有效读数 append 进 `*_history.jsonl`（独立于 state，损坏不丢）→ 窗口内（如 14 天）最小二乘斜率 → 7 天线性外推但**截断在观测窗口内**（防小样本外推飞出天际）→ 样本门槛（<3 点且跨度 <1 天不出行，同日两点=噪声）。判词四档：日斜率占均价 ≥±1.5% → 上行·宜早订 / 下行·可等；现价贴窗口低 → 贴窗口低；其余横盘。**口径变化时一次性重置该键基线**（如放宽了航班硬条件），否则新口径首读会报假「新低」。
+
+### 11.5 国内 OTA 平台查价现状（2026-12 实测，国内网络）
+
+「国内平台优先」方针的真实落地情况——先看这张表再决定接哪家，别重复趟雷：
+
+| 平台 | 免登录查价 | 实测结论 |
+|---|---|---|
+| 携程 · 机票列表 | ❌ 登录墙 | 桌面 web `batchSearch` 一律 `needUserLogin:true`（近/中/远期、国内国际全拦）→ 必须复用已登录 profile；免登录只剩日历底价 API |
+| 携程 · 日历底价 | ✅ | 一次调用返回 366 天每日最低；**城市码 ≠ 机场码**（多机场城市传机场码全 0）；`price=0` = 无航班**或**无数据（不可区分） |
+| 携程 · 扫码登录 | ⚠️ 有坑 | `passport.ctrip.com/member/account/login.html` 只渲染页脚（登录组件不加载）→ 走 `ctrip.com` 首页顶部「登录」弹窗（组件在 iframe）；QR 截图必须 `page.screenshot()` 取 bytes 自己写文件（直接存路径抛 `unsupported mime type`） |
+| 去哪儿 | ❌ 网页停服 | 老 URL 服务端 301；根路径只回 2 字节 `ok`；无任何公开 API；**只剩 App**——用户在 App 看到价可截图录入做对照源 |
+| 美团酒店 | ❌ WAF 403 | openresty 403（真实浏览器也 403，换移动 UA 同样）；第三方方案自述「403 → 开有头浏览器让你本人扫码登录」，登录后也不保证通 |
+| 飞猪 | ⚠️ 半通 | `www.fliggy.com/jiudian/` 国际酒店搜索**免登录可用**（`hotel_list3.htm?city=<id>&checkIn=&checkOut=` 能搜到店）；**点详情跳 `login.taobao.com`**，价格锁在淘宝登录后 |
+| Trip.com（携程国际版） | ✅ | 房产页 `?checkin=&checkout=&display_currency=CNY` 出含税总价与余房；机票 `showfarefirst?ddate=` 直接出列表；列表页 `?keyword=` 搜酒店永远 0 结果 |
+| Booking / Agoda | ✅（过同意墙后） | 见 Gotchas：PIPL 五步通关、Agoda locale 重定向、搜索页对自动化谎报无房 |
+
+**选型结论**：国际酒店价格 → Booking / Agoda / Trip.com 三源免登录直查；国内比价 → 携程日历底价 + 已登录列表页；去哪儿 / 美团要么用户截图录入、要么扫码一次存 profile（skill `qr-login-state`），别指望免登录。
+
 ---
 
 ## 12. 示例案例（已脱敏）
@@ -202,6 +247,8 @@ no_agent cron → script=vibe_trip_entry.py → vibe_trip_monitor.py
 - **携程国际线登录墙会翻转**：同一天内时而放行时而 `needUserLogin`——降级告警键设一次不许清（清了每次翻转都复读）；价格走免登录的日历底价 API，不受影响。
 - **Windows no_agent cron 无 bash、PATH python 无 playwright**：`.sh` 直接报错 → 必须 `vibe_trip_entry.py` 转交。
 - **房价口径**：日历底价 API（免登录）与列表页/房产页可能略有差异（舱位、含税口径）——盯价固定用一个源，跨源只作交叉参考。
+- **Agoda 三坑（2026-12 实测）**：① `www.agoda.com/<locale>/房产页` 在国内网络会被重定向到 agoda.cn 首页（带 locale 路径=死链），用无 locale 路径 + `?checkIn=&checkout=&rooms=&adults=&currency=CNY&los=1`；② agoda.cn 搜索页 `?text=` 参数会被吞回首页，搜酒店名必须走 web_search 拿房产页 URL；③ `hotel_price_check.py --platform agoda` 只认「已减RMB」划线价配对，纯可退档/无促销的页面返回 `price:null` ≠ 无房，要人眼核验房型表。
+- **Trip.com 酒店**：列表页 `?keyword=` 无效（永远「No matching hotels found」，连存在的酒店也搜不到）；房产页 `?checkin=&checkout=&adult=&children=&crn=&display_currency=CNY` 有效，含税总价正则 `Total \(incl\. taxes & fees\):\s*CNY\s*([\d,]+)`，余房看 `Our last (\d+)!`。
 - **Booking 同意墙**：复选框是隐藏 input，必须 JS `el.click()` 绕过 actionability，`locator.check()` 必超时。
 - **URL 判断只用 path**：`"xxx" in page.url` 会被 `target_page=` 编码参数骗过，一律 `urlparse(url).path`。
 - **Agoda 价格对**：实付 = 划线价 − 已减（正则 `已减\d RMB…¥S`）；含税单价 × 晚数 = 总价估算；不可退款档用 DOM 上溯配对防串档。

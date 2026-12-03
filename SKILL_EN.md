@@ -49,6 +49,33 @@ Use it when the user wants to plan a trip, compare flight/hotel prices, or watch
 
 State lives in `vibe_trip_state.json` (record lows, alerted keys). Copy `scripts/config.example.json` → `vibe_trip_config.json` locally; real itinerary parameters never enter the repo. The example config documents every field: legs, orders (per-person totals vs. grand total), pairing (shared-flight recommendation + same-aircraft match), reference price, hotels (`alert_below` = rebook threshold), and budget.
 
+## Briefing format (five rules)
+
+The monitor's stdout *is* the briefing the user reads — format is part of the product:
+
+1. Header alerts never repeat what the body already shows (demote to `--verbose` notes); keep only events the body does not cover: big alarm / record low / on-sale / parse error.
+2. Lists show only strictly-qualifying items — print "no qualifying items this round" rather than entries marked ⚠/✗.
+3. The flight block has three nevers: no daily minimum (may be a red-eye), no already-booked leg (drop it from monitoring), not just the target flight — list flights near the target time that meet the arrival hard constraint, tagging baggage allowance and departure airport per flight (twin-airport cities can halve the fare).
+4. When an alert is suppressed, body prices must同步 be cleared (sold out → show "—"), or the body shows stale numbers.
+5. Every change gets an end-to-end rerun (a no_agent round takes 15–25 min); "it should work" is not acceptance.
+
+**Trend forecast (model-free)**: append each reading to `*_history.jsonl` (separate from state) → least-squares slope over a window → 7-day linear extrapolation **clipped to the observed range** → sample gate (fewer than 3 points and under 1 day of span prints nothing). Verdicts: daily slope ≥±1.5% of the mean → rising-book now / falling-wait; price at window low → at window low; otherwise flat. Reset a key's baseline once when its measurement rule changes, or the first reading under the new rule fires a fake "record low".
+
+## Domestic China OTA status (verified 2026-12, China network)
+
+| Platform | Logged-out price check | Finding |
+|---|---|---|
+| Ctrip flights list | ❌ login wall | Desktop `batchSearch` always returns `needUserLogin:true` (all date ranges, domestic + international) → reuse a logged-in profile; only the calendar floor-price API stays logged-out |
+| Ctrip calendar API | ✅ | 366 days of daily lows per call; **city codes ≠ airport codes**; `price=0` means no flight *or* no data (indistinguishable) |
+| Ctrip QR login | ⚠️ gotchas | `passport.ctrip.com/member/account/login.html` renders only the footer → use the header "Login" popup on `ctrip.com` (component in an iframe); QR screenshot must be `page.screenshot()` bytes written by hand |
+| Qunar | ❌ web shut down | Old URLs 301; root path returns 2 bytes `ok`; no public API; **App only** — user screenshots from the App can be logged in as a reference source |
+| Meituan hotels | ❌ WAF 403 | openresty 403 even in a real browser (mobile UA too); third-party tools say "403 → open a headed browser for the user to scan", and login does not guarantee it works |
+| Fliggy | ⚠️ half-open | `www.fliggy.com/jiudian/` hotel search works logged-out (`hotel_list3.htm?city=<id>&checkIn=&checkOut=`); clicking through to detail redirects to `login.taobao.com` — price is behind Taobao login |
+| Trip.com (Ctrip intl) | ✅ | Property page `?checkin=&checkout=&display_currency=CNY` gives tax-in totals and rooms left; flights via `showfarefirst?ddate=`; list-page `?keyword=` hotel search always returns 0 |
+| Booking / Agoda | ✅ (after consent wall) | See Gotchas: PIPL five-step bypass, Agoda locale redirect, search page lies about availability to automation |
+
+**Selection**: international hotel prices → Booking / Agoda / Trip.com logged-out; domestic comparison → Ctrip calendar API + logged-in list pages; Qunar / Meituan → user screenshots or one QR scan stored in a profile (skill `qr-login-state`), don't count on logged-out access.
+
 ## Gotchas that matter
 
 - Script output is Chinese; common setup errors print bilingually.

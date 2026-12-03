@@ -65,6 +65,8 @@ Script output is Chinese; common setup errors (missing playwright, missing confi
 | Hotel price | Booking property page | Room table with stay totals and refundable/non-refundable split, filtered by room keyword |
 | Hotel price | Agoda property page | Pay = strikethrough minus discount; non-refundable rate picked by DOM parent-walk to avoid cross-matching |
 
+**Domestic China OTA status (verified 2026-12, China network)**: Ctrip flight list pages are fully behind a login wall (only the login-free calendar floor-price API remains, and it wants city codes, not airport codes) | Qunar's website is shut down, App only | Meituan hotels return WAF 403 behind a QR login | Fliggy search works logged-out but detail pages are locked behind Taobao login | Trip.com works logged-out. Full matrix and login gotchas in `SKILL.md` §11.5.
+
 ![366-day fare calendar heatmap: the cheapest days stand out](assets/fare_calendar_heatmap.png)
 
 ## Continuous price monitoring
@@ -75,6 +77,8 @@ Script output is Chinese; common setup errors (missing playwright, missing confi
 - **Same-aircraft pairing**: the shared return leg recommends one flight for both travellers; through-itineraries are matched to connecting segments by flight number
 - **Rebook-before-cancel**: a booked refundable hotel alerts when the listed price drops below what you paid, with the free-cancellation deadline as the decision window
 - **Reference threshold**: order totals also report when they fall under your reference price
+- **Briefing format, five rules**: header alerts never repeat the body, lists show only strictly-qualifying items, the flight block has three nevers (no daily minimum / no already-booked leg / not just the target flight), suppressed alerts must clear stale body prices, every change gets an end-to-end rerun — skeleton and trend-forecast recipe in `SKILL.md` §11.4
+- **Fare trend forecast (model-free)**: readings append into `*_history.jsonl` → least-squares slope over a window → 7-day linear extrapolation clipped to the observed range; too few samples prints nothing
 
 ### Deployment: let it run itself
 
